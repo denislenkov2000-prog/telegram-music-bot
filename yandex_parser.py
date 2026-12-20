@@ -1,6 +1,7 @@
 import re
+import os
 from yandex_music import Client
-
+from yandex_music.utils.request import Request
 
 def _extract_tracks(playlist) -> list[dict]:
     tracks = []
@@ -63,7 +64,11 @@ def _resolve_playlist(client: Client, url: str):
     return None
 
 
-def get_playlist_tracks(url: str) -> list[dict]:
+    proxy_url = os.getenv("YANDEX_PROXY_URL")
+    if proxy_url and proxy_url.startswith("socks5://"):
+        proxy_url = proxy_url.replace("socks5://", "socks5h://", 1)
+    request = Request(proxy_url=proxy_url) if proxy_url else None
+    client = Client(request=request).init()
     client = Client()
     playlist = _resolve_playlist(client, url)
     if playlist is None:
@@ -95,7 +100,11 @@ def get_single_track(url: str) -> dict:
         raise RuntimeError(f"Не смог извлечь ID трека из URL: {url}")
     track_id = m.group(1)
 
-    client = Client()
+        proxy_url = os.getenv("YANDEX_PROXY_URL")
+    if proxy_url and proxy_url.startswith("socks5://"):
+        proxy_url = proxy_url.replace("socks5://", "socks5h://", 1)
+    request = Request(proxy_url=proxy_url) if proxy_url else None
+    client = Client(request=request).init()
     tracks = client.tracks(track_id)
     if not tracks:
         raise RuntimeError(f"Трек {track_id} не найден")
