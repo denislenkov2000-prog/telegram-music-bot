@@ -45,19 +45,24 @@ async def help_cmd(message: types.Message):
     )
 
 
-def _search_yandex_music(query: str) -> dict:
-    from yandex_music import Client
-    client = Client()
-    result = client.search(query, type_="track")
-    if not result.tracks or not result.tracks.results:
+def _search_itunes(query: str) -> dict:
+    import requests
+    r = requests.get(
+        "https://itunes.apple.com/search",
+        params={"term": query, "entity": "song", "limit": 1},
+        timeout=15,
+    )
+    r.raise_for_status()
+    data = r.json()
+    results = data.get("results", [])
+    if not results:
         raise RuntimeError(f"Ничего не найдено по запросу: {query}")
-    track = result.tracks.results[0]
-    artist = ", ".join(a.name for a in track.artists) if track.artists else "Unknown"
-    title = track.title or "Untitled"
-    duration = (track.duration_ms or 0) // 1000
-    return {"artist": artist, "title": title, "duration": duration}
-
-
+    track = results[0]
+    return {
+        "artist": track.get("artistName", "Unknown"),
+        "title": track.get("trackName", "Untitled"),
+        "duration": (track.get("trackTimeMillis") or 0) // 1000,
+    }
 @dp.message()
 async def handle_message(message: types.Message):
     text = (message.text or "").strip()
@@ -92,7 +97,7 @@ async def handle_message(message: types.Message):
 
     await message.answer(f"🔍 Ищу: {text}")
     try:
-        track = await asyncio.to_thread(_search_yandex_music, text)
+      track = await asyncio.to_thread(_search_itunes, text)
     except Exception as e:
         await message.answer(f"❌ Не смог найти: {e}")
         return
