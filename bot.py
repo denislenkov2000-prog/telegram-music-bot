@@ -1,10 +1,10 @@
 import asyncio
-import os
 import logging
+import os
 import sys
-from yandex_music.utils.request import Request
 from pathlib import Path
 
+import requests
 from dotenv import load_dotenv
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
@@ -47,7 +47,7 @@ async def help_cmd(message: types.Message):
 
 
 def _search_itunes(query: str) -> dict:
-    import requests
+    """Поиск метаданных через iTunes Search API."""
     r = requests.get(
         "https://itunes.apple.com/search",
         params={"term": query, "entity": "song", "limit": 1},
@@ -64,6 +64,8 @@ def _search_itunes(query: str) -> dict:
         "title": track.get("trackName", "Untitled"),
         "duration": (track.get("trackTimeMillis") or 0) // 1000,
     }
+
+
 @dp.message()
 async def handle_message(message: types.Message):
     text = (message.text or "").strip()
@@ -79,7 +81,8 @@ async def handle_message(message: types.Message):
                 await message.answer(f"❌ Не смог получить трек: {e}")
                 return
             await send_audio(
-                message.chat.id, track["artist"], track["title"], track.get("duration", 0)
+                message.chat.id, track["artist"], track["title"],
+                track.get("duration", 0)
             )
             return
 
@@ -98,7 +101,7 @@ async def handle_message(message: types.Message):
 
     await message.answer(f"🔍 Ищу: {text}")
     try:
-      track = await asyncio.to_thread(_search_itunes, text)
+        track = await asyncio.to_thread(_search_itunes, text)
     except Exception as e:
         await message.answer(f"❌ Не смог найти: {e}")
         return
@@ -131,7 +134,7 @@ async def send_playlist(chat_id: int, tracks: list[dict]):
 async def send_audio(
     chat_id: int, artist: str, title: str, expected_duration: int = 0
 ) -> str:
-    # 1) Кэш — но только если длительность не подозрительно короткая
+    # 1) Кэш с проверкой длительности
     info = get_file_info(artist, title)
     if info:
         cached_dur = info.get("duration", 0)
@@ -145,9 +148,8 @@ async def send_audio(
             and cached_dur > 0
             and cached_dur < expected_duration * 0.6
         ):
-            print(
-                f"⚠️ Кэш «{artist} — {title}» короткий ({cached_dur}с вместо {expected_duration}с) — перекачиваю"
-            )
+            print(f"⚠️ Кэш «{artist} — {title}» короткий "
+                  f"({cached_dur}с вместо {expected_duration}с) — перекачиваю")
             use_cache = False
 
         if use_cache:
@@ -163,7 +165,9 @@ async def send_audio(
     # 2) Скачивание с динамическим порогом длительности
     min_dur = max(int(expected_duration * 0.6), 20) if expected_duration > 0 else 30
     try:
-        path, meta = await asyncio.to_thread(download_mp3, artist, title, "tmp", min_dur)
+        path, meta = await asyncio.to_thread(
+            download_mp3, artist, title, "tmp", min_dur
+        )
     except TrackNotFound:
         await bot.send_message(chat_id, f"⚠️ {artist} — {title}: не найден")
         return "fail"
@@ -173,7 +177,11 @@ async def send_audio(
 
     # 3) Проверка длительности после скачивания
     actual_dur = meta.get("duration", 0) or 0
-    if expected_duration > 0 and actual_dur > 0 and actual_dur < expected_duration * 0.6:
+    if (
+        expected_duration > 0
+        and actual_dur > 0
+        and actual_dur < expected_duration * 0.6
+    ):
         os.remove(path)
         await bot.send_message(
             chat_id,
@@ -222,36 +230,33 @@ async def inline_search(query: types.InlineQuery):
 
     results = []
     try:
-             from yandex_music import Client
-        proxy_url = os.getenv("YANDEX_PROXY_URL")
-        if proxy_url and proxy_url.startswith("socks5://"):
-            proxy_url = proxy_url.replace("socks5://", "socks5h://", 1)
-        request = Request(proxy_url=proxy_url) if proxy_url else None
-        client = Client(request=request).init()
-        search_result = await asyncio.to_thread(client.search, text, type_="track")
-        tracks = search_result.tracks.results if search_result.tracks else []
+        r = await asyncio.to_thread(
+            requests.get,
+            "https://itunes.apple.com/search",
+            params={"term": text, "entity": "song", "limit": 10},
+            timeout=15,
+        )
+        r.raise_for_status()
+        data = r.json()
+        itunes_results = data.get("results", [])
     except Exception as e:
         print(f"inline search error: {e}")
         await query.answer([], cache_time=5)
         return
 
-    for track in tracks[:8]:
+    for i, track in enumerate(itunes_results[:8]):
         try:
-            artist = ", ".join(a.name for a in track.artists) if track.artists else "Unknown"
-            title = track.title or "Untitled"
-            duration = (track.duration_ms or 0) // 1000
-
-            info = track.get_download_info()
-            if not info:
-                continue
-            audio_url = info[0].get_direct_link()
-            if not audio_url:
+            artist = track.get("artistName", "Unknown")
+            title = track.get("trackName", "Untitled")
+            duration = (track.get("trackTimeMillis") or 0) // 1000
+            preview_url = track.get("previewUrl")
+            if not preview_url:
                 continue
 
             results.append(
                 InlineQueryResultAudio(
-                    id=str(track.id),
-                    audio_url=audio_url,
+                    id=str(track.get("trackId", i)),
+                    audio_url=preview_url,
                     title=title,
                     performer=artist,
                     audio_duration=duration,
