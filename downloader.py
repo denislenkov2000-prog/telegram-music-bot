@@ -8,13 +8,13 @@ class TrackNotFound(Exception):
 
 
 SOURCES = [
+    ("scsearch1:{query}", False),
     ("ytsearch1:{query} topic", True),
     ("ytsearch1:{query} audio", True),
     ("ytsearch1:{query}", True),
-    ("scsearch1:{query}", False),
 ]
 
-YOUTUBE_CLIENTS = ["android_music", "visionos", "ios", "web_safari"]
+YOUTUBE_CLIENTS = ["android_music", "visionos", "ios", "web_safari", "tv", "web_embedded", "mweb"]
 
 FORMAT_SELECTOR = "bestaudio*[vcodec=none]/bestaudio*/best"
 
@@ -82,8 +82,6 @@ def download_mp3(artist: str, title: str, out_dir: str = "tmp", min_duration: in
         f"{artist_n} - {title_n}",
     ]
 
-    # Ослабляем нижний порог: если ожидается длинный трек,
-    # но на YouTube есть только короткая версия — лучше взять её, чем ничего
     min_dur = max(int(min_duration * 0.5), 15) if min_duration > 30 else min_duration
 
     for q in queries:
