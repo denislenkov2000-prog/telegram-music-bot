@@ -10,6 +10,7 @@ class TrackNotFound(Exception):
 SOURCES = [
     ("ytsearch1:{query} topic", True),
     ("ytsearch1:{query} audio", True),
+    ("ytsearch1:{query}", True),
     ("scsearch1:{query}", False),
 ]
 
@@ -66,15 +67,33 @@ def _try_download(search: str, out_dir: str, is_youtube: bool, min_duration: int
     return None, None
 
 
+def _normalize(s: str) -> str:
+    return s.replace("ё", "е").replace("Ё", "Е").strip()
+
+
 def download_mp3(artist: str, title: str, out_dir: str = "tmp", min_duration: int = 30) -> tuple[str, dict]:
     os.makedirs(out_dir, exist_ok=True)
-    query = f"{artist} {title}"
+    artist_n = _normalize(artist)
+    title_n = _normalize(title)
 
-    for template, is_youtube in SOURCES:
-        search = template.format(query=query)
-        path, meta = _try_download(search, out_dir, is_youtube, min_duration)
-        if path:
-            return path, meta
+    queries = [
+        f"{artist_n} {title_n}",
+        f"{title_n} {artist_n}",
+        f"{artist_n} - {title_n}",
+    ]
+
+    # Ослабляем нижний порог: если ожидается длинный трек,
+    # но на YouTube есть только короткая версия — лучше взять её, чем ничего
+    min_dur = max(int(min_duration * 0.5), 15) if min_duration > 30 else min_duration
+
+    for q in queries:
+        for template, is_youtube in SOURCES:
+            search = template.format(query=q)
+            print(f"[downloader] try: {search}")
+            path, meta = _try_download(search, out_dir, is_youtube, min_dur)
+            if path:
+                print(f"[downloader] OK: {meta.get('uploader')} — {meta.get('duration')}s")
+                return path, meta
 
     raise TrackNotFound(f"Не нашёл: {artist} — {title}")
 
@@ -94,7 +113,7 @@ if __name__ == "__main__":
         print(f"OK: {path}")
         print(f"   Размер: {size_mb:.2f} MB")
         print(f"   Источник: {meta.get('source')}")
-        print(f"   Длительность: {meta.get('duration')}с")
+        print(f"   Длительность: {meta.get('duration')}s")
     except TrackNotFound as e:
         print(f"FAIL: {e}")
         sys.exit(1)
