@@ -2,6 +2,7 @@ import asyncio
 import os
 import logging
 import sys
+from yandex_music.utils.request import Request
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -221,8 +222,12 @@ async def inline_search(query: types.InlineQuery):
 
     results = []
     try:
-        from yandex_music import Client
-        client = Client()
+             from yandex_music import Client
+        proxy_url = os.getenv("YANDEX_PROXY_URL")
+        if proxy_url and proxy_url.startswith("socks5://"):
+            proxy_url = proxy_url.replace("socks5://", "socks5h://", 1)
+        request = Request(proxy_url=proxy_url) if proxy_url else None
+        client = Client(request=request).init()
         search_result = await asyncio.to_thread(client.search, text, type_="track")
         tracks = search_result.tracks.results if search_result.tracks else []
     except Exception as e:
