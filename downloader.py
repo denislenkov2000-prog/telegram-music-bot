@@ -7,6 +7,8 @@ class TrackNotFound(Exception):
     pass
 
 
+# SoundCloud первым — там реже «Sign in to confirm you're not a bot».
+# YouTube — fallback. Если увидишь 403/бот-чек — нужны cookies.txt (см. ниже).
 SOURCES = [
     ("scsearch1:{query}", False),
     ("ytsearch1:{query} topic", True),
@@ -94,24 +96,3 @@ def download_mp3(artist: str, title: str, out_dir: str = "tmp", min_duration: in
                 return path, meta
 
     raise TrackNotFound(f"Не нашёл: {artist} — {title}")
-
-
-if __name__ == "__main__":
-    import sys
-
-    if len(sys.argv) < 3:
-        print("Использование: python downloader.py <исполнитель> <название>")
-        sys.exit(1)
-
-    artist, title = sys.argv[1], sys.argv[2]
-    print(f"Ищу: {artist} — {title}")
-    try:
-        path, meta = download_mp3(artist, title)
-        size_mb = os.path.getsize(path) / (1024 * 1024)
-        print(f"OK: {path}")
-        print(f"   Размер: {size_mb:.2f} MB")
-        print(f"   Источник: {meta.get('source')}")
-        print(f"   Длительность: {meta.get('duration')}s")
-    except TrackNotFound as e:
-        print(f"FAIL: {e}")
-        sys.exit(1)
