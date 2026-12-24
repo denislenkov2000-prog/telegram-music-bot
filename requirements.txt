@@ -1,5 +1,4 @@
 aiogram>=3.32.0
-yandex-music>=3.0.0
 yt-dlp>=2026.03.17
-yt-dlp-yandex-music
 python-dotenv
+requests
