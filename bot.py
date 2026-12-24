@@ -10,7 +10,6 @@ from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
 from aiogram.types import FSInputFile, BotCommand, InlineQueryResultAudio
 
-from yandex_parser import get_playlist_tracks, get_single_track
 from downloader import download_mp3, TrackNotFound
 from cache import get_file_id, get_file_info, save_file_id
 
@@ -27,11 +26,9 @@ TMP_DIR.mkdir(exist_ok=True)
 async def start(message: types.Message):
     await message.answer(
         "Привет! 👋\n\n"
-        "Что я умею:\n"
-        "• Ссылка на плейлист — пришлю все треки\n"
-        "• Ссылка на трек — пришлю один трек\n"
-        "• Просто напиши название песни — найду и пришлю\n"
-        "• В любом чате: @имя_бота <название> — поиск"
+        "Напиши название песни (можно с исполнителем) — найду и пришлю mp3.\n"
+        "Например: Imagine Dragons Believer\n\n"
+        "В любом чате: @имя_бота <название> — поиск."
     )
 
 
@@ -39,9 +36,7 @@ async def start(message: types.Message):
 async def help_cmd(message: types.Message):
     await message.answer(
         "Как пользоваться:\n\n"
-        "• Плейлист: music.yandex.ru/playlists/...\n"
-        "• Трек: music.yandex.ru/track/... или .../album/.../track/...\n"
-        "• Поиск по названию: просто напиши «Imagine Dragons Believer»\n"
+        "• Просто напиши «Исполнитель Название» — пришлю mp3\n"
         "• Инлайн-поиск: @имя_бота <название> в любом чате"
     )
 
@@ -72,31 +67,11 @@ async def handle_message(message: types.Message):
     if not text:
         return
 
-    if "music.yandex" in text:
-        if "/track/" in text:
-            await message.answer("🎵 Ищу трек…")
-            try:
-                track = await asyncio.to_thread(get_single_track, text)
-            except Exception as e:
-                await message.answer(f"❌ Не смог получить трек: {e}")
-                return
-            await send_audio(
-                message.chat.id, track["artist"], track["title"],
-                track.get("duration", 0)
-            )
-            return
-
-        await message.answer("📥 Разбираю плейлист…")
-        try:
-            tracks = await asyncio.to_thread(get_playlist_tracks, text)
-        except Exception as e:
-            await message.answer(f"❌ Не смог разобрать плейлист: {e}")
-            return
-        if not tracks:
-            await message.answer("Плейлист пустой или не удалось достать треки.")
-            return
-        await message.answer(f"🎵 Нашёл {len(tracks)} треков. Начинаю отправку…")
-        await send_playlist(message.chat.id, tracks)
+    if "music.yandex" in text or "yandex.ru" in text:
+        await message.answer(
+            "Ссылки на Яндекс Музыку больше не поддерживаются.\n"
+            "Напиши название песни текстом — например: Chester Nebro Ты моё солнце"
+        )
         return
 
     await message.answer(f"🔍 Ищу: {text}")
@@ -105,69 +80,36 @@ async def handle_message(message: types.Message):
     except Exception as e:
         await message.answer(f"❌ Не смог найти: {e}")
         return
+
     await message.answer(f"🎵 Нашёл: {track['artist']} — {track['title']}")
     await send_audio(
         message.chat.id, track["artist"], track["title"], track.get("duration", 0)
     )
 
 
-async def send_playlist(chat_id: int, tracks: list[dict]):
-    ok = fail = from_cache = 0
-    for t in tracks:
-        result = await send_audio(
-            chat_id, t["artist"], t["title"], t.get("duration", 0)
-        )
-        if result == "ok":
-            ok += 1
-        elif result == "cache":
-            ok += 1
-            from_cache += 1
-        else:
-            fail += 1
-
-    await bot.send_message(
-        chat_id,
-        f"✅ Готово!\nОтправлено: {ok} (из кэша: {from_cache})\nПропущено: {fail}",
-    )
-
-
 async def send_audio(
     chat_id: int, artist: str, title: str, expected_duration: int = 0
 ) -> str:
-    # 1) Кэш с проверкой длительности
+    # 1) Кэш
     info = get_file_info(artist, title)
     if info:
         cached_dur = info.get("duration", 0)
         use_cache = True
-
-        if expected_duration > 0 and cached_dur == 0:
-            print(f"⚠️ Кэш «{artist} — {title}» без длительности — перекачиваю")
+        if expected_duration > 0 and cached_dur > 0 and cached_dur < expected_duration * 0.6:
+            print(f"⚠️ Кэш «{artist} — {title}» короткий, перекачиваю")
             use_cache = False
-        elif (
-            expected_duration > 0
-            and cached_dur > 0
-            and cached_dur < expected_duration * 0.6
-        ):
-            print(f"⚠️ Кэш «{artist} — {title}» короткий "
-                  f"({cached_dur}с вместо {expected_duration}с) — перекачиваю")
-            use_cache = False
-
         if use_cache:
             try:
-                await bot.send_audio(
-                    chat_id, info["file_id"], caption=f"{artist} — {title}"
-                )
+                await bot.send_audio(chat_id, info["file_id"], caption=f"{artist} — {title}")
                 await asyncio.sleep(0.5)
                 return "cache"
             except Exception:
                 pass
 
-    # 2) Скачивание с динамическим порогом длительности
+    # 2) Скачивание
     min_dur = max(int(expected_duration * 0.6), 20) if expected_duration > 0 else 30
     try:
-        path, meta = await asyncio.to_thread(
-            download_mp3, artist, title, "tmp", min_dur
-        )
+        path, meta = await asyncio.to_thread(download_mp3, artist, title, "tmp", min_dur)
     except TrackNotFound:
         await bot.send_message(chat_id, f"⚠️ {artist} — {title}: не найден")
         return "fail"
@@ -175,13 +117,9 @@ async def send_audio(
         await bot.send_message(chat_id, f"⚠️ {artist} — {title}: ошибка {e}")
         return "fail"
 
-    # 3) Проверка длительности после скачивания
+    # 3) Проверка длительности
     actual_dur = meta.get("duration", 0) or 0
-    if (
-        expected_duration > 0
-        and actual_dur > 0
-        and actual_dur < expected_duration * 0.6
-    ):
+    if expected_duration > 0 and actual_dur > 0 and actual_dur < expected_duration * 0.6:
         os.remove(path)
         await bot.send_message(
             chat_id,
@@ -190,13 +128,11 @@ async def send_audio(
         )
         return "fail"
 
-    # 4) Проверка размера
+    # 4) Размер
     size_mb = os.path.getsize(path) / (1024 * 1024)
     if size_mb > MAX_SIZE_MB:
         os.remove(path)
-        await bot.send_message(
-            chat_id, f"⚠️ {artist} — {title}: {size_mb:.1f} МБ > 50 МБ"
-        )
+        await bot.send_message(chat_id, f"⚠️ {artist} — {title}: {size_mb:.1f} МБ > 50 МБ")
         return "fail"
 
     # 5) Отправка
@@ -212,9 +148,7 @@ async def send_audio(
             save_file_id(artist, title, sent.audio.file_id, int(actual_dur))
         return "ok"
     except Exception as e:
-        await bot.send_message(
-            chat_id, f"⚠️ {artist} — {title}: не смог отправить ({e})"
-        )
+        await bot.send_message(chat_id, f"⚠️ {artist} — {title}: не смог отправить ({e})")
         return "fail"
     finally:
         if os.path.exists(path):
@@ -252,7 +186,6 @@ async def inline_search(query: types.InlineQuery):
             preview_url = track.get("previewUrl")
             if not preview_url:
                 continue
-
             results.append(
                 InlineQueryResultAudio(
                     id=str(track.get("trackId", i)),
